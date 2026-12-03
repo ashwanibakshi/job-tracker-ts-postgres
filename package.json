@@ -1,0 +1,29 @@
+{
+  "name": "programming-ts-lab-projects",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "typecheck": "tsc --noEmit",
+    "prestart": "npm run typecheck",
+    "start": "tsx",
+    "predev": "npm run typecheck",
+    "dev": "tsx watch",
+    "build": "npm run typecheck && tsc",
+    "seed": "npx tsx src/seeder/index.ts"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "devDependencies": {
+    "@types/node": "^22.20.5",
+    "@types/pg": "^8.23.1",
+    "tsx": "^4.23.15",
+    "typescript": "6.0"
+  },
+  "dependencies": {
+    "dotenv": "^18.0.10",
+    "pg": "^8.23.1"
+  }
+}
