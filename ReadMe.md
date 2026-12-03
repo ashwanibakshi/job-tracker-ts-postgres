@@ -49,8 +49,8 @@ job-tracker-ts-postgres/
 
 ## Prerequisites
 
-- **Node.js** v18+
-- **PostgreSQL** v14+
+- **Node.js** 
+- **PostgreSQL** 
 
 ---
 
