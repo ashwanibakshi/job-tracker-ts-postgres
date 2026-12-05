@@ -2,22 +2,21 @@
 
 A backend REST API for tracking target companies, job applications, interview pipeline stages, and compensation analytics—built from scratch using **Node.js (native `http`)**, **strict TypeScript**, and **PostgreSQL (`pg`)** without Express or an ORM.
 
----
-
 ## Key Features & Architecture
 
-- **Zero-Framework HTTP Server:** Built directly on Node.js's built-in `http` module with async JSON body streaming, regex route matching, centralized error handling, and graceful `SIGINT`/`SIGTERM` pool shutdown.
-- **Strict TypeScript Patterns:**
-  - **Utility Types:** Derives `CreateApplicationDTO`, `UpdateApplicationDTO`, and `CreateCompanyDTO` from domain interfaces using `Omit`, `Pick`, and `Partial`.
-  - **Custom Type Guards:** Validates `unknown` JSON payloads at runtime (`isCreateApplicationDTO`, `isCreateCompanyDTO`, `isPipelineEvent`) before touching the database.
+- **Zero-Framework HTTP Server:** Built directly on Node.js's built-in `http` module with async JSON body streaming, `URL` pathname & query parsing, custom CORS preflight handling, centralized error handling, and graceful `SIGINT`/`SIGTERM` pool shutdown.
+- **Interactive OpenAPI / Swagger Docs:** Serves live API documentation at `/docs` alongside RESTful endpoints.
+- **Strict & Advanced TypeScript Patterns:**
+  - **Conditional Types & `infer`:** Extracts function argument types (`FirstArg<T>`, `SecondArg<T>`) and unwraps resolved repository row types (`RepoRowType<T>`) directly from repository method signatures.
+  - **Mapped & Utility Types:** Uses `ApplicationFieldMask<T>` to track touched fields on partial updates, `RequirePay<T>` to narrow compensation fields, and `Omit` / `Pick` / `Partial` for DTO derivation.
+  - **`keyof` & Lookup Types (`T[K]`):** Powers type-safe dynamic sorting (`?sortBy=id | monthlyPayUsd | appliedAt`) via `getApplicationField<K extends SortableApplicationField>`.
+  - **Custom Type Guards:** Validates `unknown` JSON payloads at runtime (`isCreateApplicationDTO`, `isCreateCompanyDTO`, `isPipelineEvent`, `validateApplicationUpdate`) before touching the database.
   - **Discriminated Unions & Exhaustiveness Checking:** Models lifecycle updates (`APPLIED`, `INTERVIEW_SCHEDULED`, `OFFER_RECEIVED`, `REJECTED`) with compile-time `never` checks.
   - **Repository Pattern with Generics:** Separates SQL data access from HTTP routing behind a generic `Repository<T, CreateDTO>` interface.
 - **Relational PostgreSQL Queries:**
-  - Parameterized queries (`$1`, `$2`, `ANY($1::text[])`) to prevent SQL injection.
+  - Parameterized queries (`$1`, `$2`, `ANY($1::text[])`, `COALESCE`) to prevent SQL injection.
   - `INNER JOIN`, `LEFT JOIN` + `GROUP BY`, `COUNT(...)::int` casting, and scalar subqueries (`AVG`).
   - Proper handling of PostgreSQL foreign-key constraint errors (`23503`).
-
----
 
 ## Project Structure
 
@@ -29,30 +28,28 @@ job-tracker-ts-postgres/
 │   ├── repositories/
 │   │   ├── base.repository.ts          # Generic Repository<T, CreateDTO> interface
 │   │   ├── company.repository.ts       # Company CRUD queries
-│   │   └── application.repository.ts   # Application CRUD, events, and JOIN analytics
+│   │   └── application.repository.ts   # Application CRUD, partial updates, events & JOIN analytics
 │   ├── seeder/
 │   │   ├── company.seeder.ts           # Sample company seed data
 │   │   ├── application.seeder.ts       # Sample application seed data
 │   │   └── index.ts                    # Database seeder runner
 │   ├── types/
-│   │   ├── domain.ts                   # Core interfaces and utility-type DTOs
+│   │   ├── domain.ts                   # Core interfaces, DTOs, mapped & conditional types
 │   │   └── events.ts                   # Discriminated union for pipeline events
 │   ├── utils/
-│   │   └── type-guards.ts              # Runtime payload validators
+│   │   ├── cors.ts                     # CORS headers and OPTIONS preflight handler
+│   │   └── type-guards.ts              # Runtime payload & field mask validators
+│   ├── swagger-ui.ts                   # OpenAPI specification & Swagger UI handler
 │   └── index.ts                        # HTTP server entry point & graceful shutdown
 ├── schema.sql                          # PostgreSQL table definitions
 ├── tsconfig.json
 └── package.json
 ```
 
----
-
 ## Prerequisites
 
-- **Node.js** 
-- **PostgreSQL** 
-
----
+- **Node.js** v18+
+- **PostgreSQL** v14+
 
 ## Getting Started
 
@@ -69,6 +66,7 @@ npm install
 Create a `.env` file in the root directory (or export these variables in your shell):
 
 ```env
+PORT=3001
 DB_HOST=localhost
 DB_PORT=5432
 DB_USER=postgres
@@ -84,9 +82,6 @@ Create the `dev_job` database and run the schema:
 createdb -U postgres dev_job
 psql -U postgres -d dev_job -f schema.sql
 ```
-
-<details>
-<summary>View <code>schema.sql</code></summary>
 
 ```sql
 CREATE TABLE companies (
@@ -107,8 +102,6 @@ CREATE TABLE applications (
 );
 ```
 
-</details>
-
 ### 4. Seed Sample Data
 
 ```bash
@@ -121,9 +114,8 @@ npx tsx src/seeder/index.ts
 npx tsx src/index.ts
 ```
 
-The API will start on `http://localhost:3001`.
-
----
+- **API Base URL:** `http://localhost:3001`
+- **Swagger Docs:** `http://localhost:3001/docs`
 
 ## API Endpoints
 
@@ -146,21 +138,21 @@ curl -X POST http://localhost:3001/companies \
   }'
 ```
 
----
-
 ### Applications & Pipeline Events
 
-| Method   | Endpoint                   | Description                                   |
-| :------- | :------------------------- | :-------------------------------------------- |
-| `POST`   | `/newapplication`          | Create a new job application                  |
-| `GET`    | `/applications/:id`        | Get an application by ID                      |
-| `PATCH`  | `/applications/:id/events` | Update application state via a pipeline event |
-| `DELETE` | `/applications/:id`        | Delete an application by ID                   |
+| Method   | Endpoint                   | Description                                                                      |
+| :------- | :------------------------- | :------------------------------------------------------------------------------- |
+| `GET`    | `/applications`            | List all applications (supports optional `?sortBy=id\|monthlyPayUsd\|appliedAt`) |
+| `POST`   | `/applications`            | Create a new job application                                                     |
+| `GET`    | `/applications/:id`        | Get an application by ID                                                         |
+| `PATCH`  | `/applications/:id`        | Partially update `status` and/or `monthlyPayUsd`                                 |
+| `PATCH`  | `/applications/:id/events` | Update application state via a discriminated pipeline event                      |
+| `DELETE` | `/applications/:id`        | Delete an application by ID                                                      |
 
 **Example — Create an Application:**
 
 ```bash
-curl -X POST http://localhost:3001/newapplication \
+curl -X POST http://localhost:3001/applications \
   -H "Content-Type: application/json" \
   -d '{
     "companyId": 1,
@@ -168,6 +160,26 @@ curl -X POST http://localhost:3001/newapplication \
     "monthlyPayUsd": 7500,
     "status": "screening"
   }'
+```
+
+**Example — List & Sort Applications:**
+
+```bash
+curl "http://localhost:3001/applications?sortBy=monthlyPayUsd"
+```
+
+**Example — Partial Update (`PATCH /applications/:id`):**
+
+```bash
+# Update status only
+curl -X PATCH http://localhost:3001/applications/1 \
+  -H "Content-Type: application/json" \
+  -d '{ "status": "interview" }'
+
+# Update both status and compensation
+curl -X PATCH http://localhost:3001/applications/1 \
+  -H "Content-Type: application/json" \
+  -d '{ "status": "offer", "monthlyPayUsd": 8500 }'
 ```
 
 **Example — Dispatch a Pipeline Event (`PATCH /applications/:id/events`):**
@@ -190,8 +202,6 @@ curl -X PATCH http://localhost:3001/applications/1/events \
     "monthlyPayUsd": 8500
   }'
 ```
-
----
 
 ### SQL Analytics & Reports
 
